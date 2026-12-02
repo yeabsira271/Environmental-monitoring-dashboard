@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: group4-environmental-dashboard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:server
+    healthCheckPath: /
