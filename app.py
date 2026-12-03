@@ -1,7 +1,7 @@
 """
 Environmental Monitoring Dashboard
-Professional blue-and-white Dash application 
-Adds KPI cards, site comparison, configurable alerts, PDF reports, and a map panel.
+Professional blue-and-white Dash application for Render.
+Adds KPI cards, site comparison, configurable alerts, PDF reports, and sidebar navigation.
 """
 import os
 from io import BytesIO
@@ -19,12 +19,6 @@ from reportlab.platypus import (
 
 DATA_FILE = "data set.xlsx"
 SHEET_NAME = "Group 4 Environment"
-
-# Add verified coordinates here when they become available.
-# Format: "Site name": (latitude, longitude)
-# Do not use guessed coordinates: the map remains in setup mode until these
-# are supplied.
-SITE_COORDINATES = {}
 
 # Load and prepare data
 df_raw = pd.read_excel(DATA_FILE, sheet_name=SHEET_NAME)
@@ -136,7 +130,17 @@ app.index_string = """
       * { box-sizing: border-box; }
       body { margin: 0; background: #F4F7FC; color: #334155;
              font-family: Inter, Arial, sans-serif; }
-      .app-shell { max-width: 1500px; margin: auto; padding: 26px; }
+      .app-layout { min-height:100vh; }
+      .sidebar { position:fixed; inset:0 auto 0 0; width:245px; padding:25px 16px;
+                 background:#102F50; color:white; overflow-y:auto; z-index:1000; }
+      .sidebar-brand { font-size:17px; font-weight:800; line-height:1.35;
+                       padding:4px 10px 24px; }
+      .sidebar-subtitle { color:#BFDBFE; font-size:10px; letter-spacing:1.4px;
+                          margin-top:7px; }
+      .sidebar a { display:block; color:#DBEAFE; text-decoration:none; padding:11px 12px;
+                   margin:4px 0; border-radius:9px; font-size:13px; font-weight:650; }
+      .sidebar a:hover { background:#1D4ED8; color:white; }
+      .app-shell { max-width:1500px; margin-left:245px; padding:26px; }
       .hero { background: linear-gradient(120deg,#163A5F,#1D4ED8);
               color: white; padding: 28px 32px; border-radius: 18px;
               box-shadow: 0 8px 24px rgba(29,78,216,.16); }
@@ -179,6 +183,13 @@ app.index_string = """
         .metric-grid { grid-template-columns:repeat(3,minmax(140px,1fr)); }
         .filter-grid { grid-template-columns:1fr 1fr; }
       }
+      @media(max-width:760px) {
+        .sidebar { position:relative; width:auto; inset:auto; padding:13px; }
+        .sidebar-brand { padding:4px 8px 10px; }
+        .sidebar nav { display:flex; gap:6px; overflow-x:auto; padding-bottom:4px; }
+        .sidebar a { white-space:nowrap; margin:0; }
+        .app-shell { margin-left:0; }
+      }
       @media(max-width:650px) {
         .app-shell { padding:13px; }
         .metric-grid { grid-template-columns:repeat(2,minmax(130px,1fr)); }
@@ -198,15 +209,30 @@ app.index_string = """
 </html>
 """
 
-app.layout = html.Div(className="app-shell", children=[
-    html.Div(className="hero", children=[
+app.layout = html.Div(className="app-layout", children=[
+  html.Aside(className="sidebar", children=[
+    html.Div(className="sidebar-brand", children=[html.Div("ENVIRONMENTAL", style={"fontSize":"17px"}),
+                       html.Div("MONITORING", style={"fontSize":"17px"}),
+                       html.Div("DASHBOARD", className="sidebar-subtitle")]),
+    html.Nav(children=[
+      html.A("Overview", href="#overview"),
+      html.A("Filters", href="#filters"),
+      html.A("Key indicators", href="#kpis"),
+      html.A("Alerts", href="#alerts"),
+      html.A("Analytics", href="#analytics"),
+      html.A("Records", href="#records"),
+      html.A("Reports & downloads", href="#reports")
+    ])
+  ]),
+  html.Main(className="app-shell", children=[
+    html.Div(className="hero", id="overview", children=[
         html.H1("Environmental Monitoring Dashboard"),
-        html.P("GROUP 4  •  ENVIRONMENTAL DATA INTELLIGENCE"),
+        html.P("ENVIRONMENTAL DATA INTELLIGENCE"),
         html.Div("Explore monitoring trends, compare sites and review screening alerts.",
                  style={"marginTop": "13px", "color": "#EFF6FF", "fontSize": "14px"})
     ]),
 
-    html.H2("Dashboard filters", className="section-title"),
+    html.H2("Dashboard filters", id="filters", className="section-title"),
     html.Div(className="filter-grid", children=[
         html.Div(className="filter-card", children=[
             html.Label("Monitoring sites"),
@@ -233,7 +259,7 @@ app.layout = html.Div(className="app-shell", children=[
         html.Span(id="active-filter-text", className="hint")
     ]),
 
-    html.H2("Key performance indicators", className="section-title"),
+    html.H2("Key performance indicators", id="kpis", className="section-title"),
     html.Div(className="metric-grid", children=[
         metric_card("Average PM2.5", "kpi-pm25", "µg/m³"),
         metric_card("Average temperature", "kpi-temperature", "°C"),
@@ -248,7 +274,7 @@ app.layout = html.Div(className="app-shell", children=[
     ]),
     html.Div(id="record-summary", className="hint", style={"marginTop":"12px"}),
 
-    html.H2("Environmental alerts", className="section-title"),
+    html.H2("Environmental alerts", id="alerts", className="section-title"),
     panel([
         html.Div("Adjust screening thresholds below. These are configurable dashboard flags, not official regulatory limits.",
                  className="hint", style={"marginBottom":"12px"}),
@@ -267,7 +293,7 @@ app.layout = html.Div(className="app-shell", children=[
         html.Div(id="alert-panel", style={"marginTop":"12px"})
     ]),
 
-    html.H2("Environmental visualizations", className="section-title"),
+    html.H2("Environmental visualizations", id="analytics", className="section-title"),
     html.Div(className="chart-grid", children=[
         panel(dcc.Graph(id="pm25-chart", config={"displaylogo":False})),
         panel(dcc.Graph(id="temperature-chart", config={"displaylogo":False})),
@@ -280,13 +306,7 @@ app.layout = html.Div(className="app-shell", children=[
         panel(dcc.Graph(id="waste-chart", config={"displaylogo":False}))
     ]),
 
-    html.H2("Monitoring-site map", className="section-title"),
-    panel([
-        html.Div(id="map-status", className="hint", style={"marginBottom":"8px"}),
-        dcc.Graph(id="site-map", config={"displaylogo":False})
-    ]),
-
-    html.H2("Environmental records", className="section-title"),
+    html.H2("Environmental records", id="records", className="section-title"),
     panel(dash_table.DataTable(
         id="environment-table",
         columns=[{"name": c, "id": c} for c in df_clean.columns],
@@ -305,7 +325,7 @@ app.layout = html.Div(className="app-shell", children=[
              "color":RED,"fontWeight":"bold"}
         ]
     )),
-    html.Div(className="toolbar", style={"marginTop":"16px"}, children=[
+    html.Div(className="toolbar", id="reports", style={"marginTop":"16px"}, children=[
         html.Button("Download filtered CSV", id="download-button", n_clicks=0,
                     className="btn btn-green"),
         html.Button("Generate PDF report", id="pdf-button", n_clicks=0,
@@ -313,7 +333,8 @@ app.layout = html.Div(className="app-shell", children=[
         dcc.Download(id="download-data"),
         dcc.Download(id="download-pdf")
     ]),
-    html.Div("ENVIRONMENTAL MONITORING PROJECT • GROUP 4", className="footer")
+    html.Div("ENVIRONMENTAL MONITORING PROJECT", className="footer")
+  ])
 ])
 
 def get_filtered(sites, categories, start_date, end_date):
@@ -343,8 +364,6 @@ def get_filtered(sites, categories, start_date, end_date):
     Output("waste-chart","figure"),
     Output("environment-table","data"),
     Output("alert-panel","children"),
-    Output("site-map","figure"),
-    Output("map-status","children"),
     Input("site-filter","value"),
     Input("quality-filter","value"),
     Input("date-filter","start_date"),
@@ -361,8 +380,7 @@ def update_dashboard(sites, categories, start_date, end_date, pm_threshold, nois
             "No records found. Adjust the filters.",
             "No matching selection",
             empty,empty,empty,empty,empty,empty,empty,empty,empty,[],
-            html.Div("No records are available for alert analysis.", className="alert-item"),
-            empty, "No locations to display for the current selection."
+            html.Div("No records are available for alert analysis.", className="alert-item")
         )
 
     def mean_text(column, digits=2):
@@ -476,42 +494,6 @@ def update_dashboard(sites, categories, start_date, end_date, pm_threshold, nois
             "No records crossed the currently configured dashboard screening thresholds.",
             className="alert-item alert-ok"))
 
-    # Real map only when verified coordinates are supplied.
-    map_rows = []
-    for site, (lat, lon) in SITE_COORDINATES.items():
-        if site in filtered["Monitoring_Site"].unique():
-            site_data = filtered[filtered["Monitoring_Site"] == site]
-            map_rows.append({
-                "Site": site, "Latitude": lat, "Longitude": lon,
-                "Average PM2.5": site_data["PM25_ug_m3"].mean(),
-                "Records": len(site_data)
-            })
-    if map_rows:
-        map_df = pd.DataFrame(map_rows)
-        map_fig = px.scatter_mapbox(
-            map_df,lat="Latitude",lon="Longitude",hover_name="Site",
-            hover_data={"Average PM2.5":":.1f","Records":True,
-                        "Latitude":False,"Longitude":False},
-            size="Records",color="Average PM2.5",color_continuous_scale="Blues",
-            zoom=12,height=430,title="Verified monitoring-site locations"
-        )
-        map_fig.update_layout(mapbox_style="open-street-map",
-                              margin=dict(l=0,r=0,t=45,b=0))
-        map_status = "Map uses coordinates entered in SITE_COORDINATES in app.py."
-        style_chart(map_fig,430)
-    else:
-        map_fig = go.Figure()
-        map_fig.add_annotation(
-            text="Site coordinates have not been provided yet.<br>"
-                 "Add verified latitude and longitude values in SITE_COORDINATES in app.py.",
-            showarrow=False,font=dict(size=15,color=MUTED))
-        map_fig.update_xaxes(visible=False).update_yaxes(visible=False)
-        style_chart(map_fig,350)
-        map_status = (
-            "Your dataset has site names but no latitude/longitude columns. "
-            "The map is ready, but accurate pins require verified coordinates for each site."
-        )
-
     table_df = filtered.copy()
     table_df["Date"] = table_df["Date"].dt.strftime("%Y-%m-%d")
     table_df = table_df.astype(object).where(pd.notna(table_df),None)
@@ -521,7 +503,7 @@ def update_dashboard(sites, categories, start_date, end_date, pm_threshold, nois
 
     return (
         *kpi_values, summary, active, fig1,fig2,fig3,fig4,fig5,fig6,fig7,
-        fig8,fig9,table_df.to_dict("records"),alerts,map_fig,map_status
+        fig8,fig9,table_df.to_dict("records"),alerts
     )
 
 @app.callback(
@@ -568,7 +550,7 @@ def download_pdf(n_clicks, sites, categories, start_date, end_date):
     styles = getSampleStyleSheet()
     story = [
         Paragraph("Environmental Monitoring Report",styles["Title"]),
-        Paragraph("Group 4 • Filtered environmental monitoring dataset",styles["Normal"]),
+        Paragraph("Filtered environmental monitoring dataset",styles["Normal"]),
         Spacer(1,12),
         Paragraph(
             f"Reporting period: {report_df['Date'].min():%Y-%m-%d} to "
