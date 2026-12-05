@@ -202,17 +202,16 @@ app.index_string = """
         gap: 12px;
       }
       .brand-badge {
-        width: 38px;
-        height: 38px;
+        width: 44px;
+        height: 44px;
         border-radius: 50%;
-        border: 2px solid #0072B2;
-        color: #0072B2;
+        border: 2.5px solid #0072B2;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-weight: 800;
-        font-size: 20px;
-        background: #EFF6FF;
+        background: #FFFFFF;
+        box-shadow: inset 0 0 0 2.5px #E0F2FE;
+        flex-shrink: 0;
       }
       .brand-kicker {
         font-size: 12px;
@@ -560,7 +559,24 @@ app.layout = html.Div([
     # Top Header Bar with Navigation Tabs
     html.Header(className="topbar", children=[
         html.Div(className="brand-lockup", children=[
-            html.Div("+", className="brand-badge"),
+            html.Div(
+                className="brand-badge",
+                children=[
+                    html.Img(
+                        src=(
+                            "data:image/svg+xml;utf8,"
+                            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'>"
+                            "<circle cx='20' cy='20' r='16' fill='none' stroke='%230072B2' stroke-width='2.2'/>"
+                            "<path d='M20 9 C13 13, 12 21, 18 25 C22 27.5, 28 24, 28 16 C28 12, 24 9.5, 20 9 Z' fill='%23009E73'/>"
+                            "<path d='M16 26 Q20 20 25 14' fill='none' stroke='%23FFFFFF' stroke-width='1.8' stroke-linecap='round'/>"
+                            "<path d='M11 29 Q15.5 26.5 20 29 T29 29' fill='none' stroke='%230072B2' stroke-width='2' stroke-linecap='round'/>"
+                            "</svg>"
+                        ),
+                        alt="Environmental Monitoring Logo",
+                        style={"width": "34px", "height": "34px", "display": "block"},
+                    )
+                ],
+            ),
             html.Div([
                 html.Div("Environmental Monitoring", className="brand-kicker"),
                 html.Div("Data", className="brand-main"),
