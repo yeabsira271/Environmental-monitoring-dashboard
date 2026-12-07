@@ -1,10 +1,3 @@
-"""
-Environmental Monitoring Dashboard (Advanced Multi-View Architecture)
-Styled with top navigation tabs, dark navy sub-header, Overview welcome + KPI strip +
-clickable Explore cards, and an interactive Dashboard workspace with a horizontal
-filter bar, vertical KPI stack, Okabe-Ito colorblind-safe charts, cross-filtering,
-Findings view, Dataset & Reports view, CSV export, and PDF report generation.
-"""
 import os
 from io import BytesIO
 
@@ -16,12 +9,39 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-
 DATA_FILE = "data set.xlsx"
 SHEET_NAME = "Group 4 Environment"
 
-# Load and clean dataset
+# Load dataset
 df_raw = pd.read_excel(DATA_FILE, sheet_name=SHEET_NAME)
+
+# Normalize flexible column headers (supports both space-separated and underscore-separated names)
+COLUMN_ALIASES = {
+    "record id": "Record_ID",
+    "record_id": "Record_ID",
+    "date": "Date",
+    "monitoring site": "Monitoring_Site",
+    "monitoring_site": "Monitoring_Site",
+    "temperature c": "Temperature_C",
+    "temperature_c": "Temperature_C",
+    "humidity percent": "Humidity_Percent",
+    "humidity_percent": "Humidity_Percent",
+    "pm25 ug m3": "PM25_ug_m3",
+    "pm25_ug_m3": "PM25_ug_m3",
+    "noise level db": "Noise_Level_dB",
+    "noise_level_db": "Noise_Level_dB",
+    "water ph": "Water_pH",
+    "water_ph": "Water_pH",
+    "waste collected kg": "Waste_Collected_kg",
+    "waste_collected_kg": "Waste_Collected_kg",
+    "air quality category": "Air_Quality_Category",
+    "air_quality_category": "Air_Quality_Category",
+}
+
+df_raw = df_raw.rename(
+    columns={c: COLUMN_ALIASES.get(str(c).strip().lower(), str(c).strip()) for c in df_raw.columns}
+)
+
 required_columns = [
     "Record_ID", "Date", "Monitoring_Site", "Temperature_C",
     "Humidity_Percent", "PM25_ug_m3", "Noise_Level_dB",
@@ -31,8 +51,15 @@ missing_columns = [c for c in required_columns if c not in df_raw.columns]
 if missing_columns:
     raise ValueError(f"Missing required columns in Excel worksheet: {missing_columns}")
 
+# Audit raw data quality (matches report verification checks)
+raw_row_count = len(df_raw)
+raw_missing_count = int(df_raw[required_columns].isna().sum().sum())
+raw_duplicate_count = int(df_raw.duplicated().sum())
+
 df_clean = df_raw.copy()
 df_clean["Date"] = pd.to_datetime(df_clean["Date"], errors="coerce")
+invalid_date_count = int(df_clean["Date"].isna().sum())
+
 numeric_columns = [
     "Temperature_C", "Humidity_Percent", "PM25_ug_m3",
     "Noise_Level_dB", "Water_pH", "Waste_Collected_kg"
@@ -40,15 +67,30 @@ numeric_columns = [
 for col in numeric_columns:
     df_clean[col] = pd.to_numeric(df_clean[col], errors="coerce")
 
+df_clean["Monitoring_Site"] = df_clean["Monitoring_Site"].astype(str).str.strip()
+df_clean["Air_Quality_Category"] = df_clean["Air_Quality_Category"].astype(str).str.strip()
+
 df_clean = df_clean.drop_duplicates().dropna(subset=["Date"]).copy()
 if df_clean.empty:
     raise ValueError("No usable records were found in the worksheet.")
+
+DATA_QUALITY_AUDIT = {
+    "raw_rows": raw_row_count,
+    "retained_rows": len(df_clean),
+    "missing_values": raw_missing_count,
+    "duplicate_rows": raw_duplicate_count,
+    "invalid_dates": invalid_date_count,
+}
 
 site_options = sorted(df_clean["Monitoring_Site"].dropna().unique().tolist())
 category_options = sorted(df_clean["Air_Quality_Category"].dropna().unique().tolist())
 min_date = df_clean["Date"].min().date()
 max_date = df_clean["Date"].max().date()
 
+print(
+    f"Loaded {len(df_clean):,} of {raw_row_count:,} records across {len(site_options)} sites "
+    f"({min_date} to {max_date}) | Missing values: {raw_missing_count}, Duplicates: {raw_duplicate_count}."
+)
 # Palette & Okabe-Ito colorblind-safe colors
 NAVY = "#071E3D"
 DARK_BLUE = "#163A5F"
@@ -79,6 +121,15 @@ DEFAULT_NOISE_TARGET = 70.0
 PH_LOW = 6.5
 PH_HIGH = 8.5
 
+NUMERIC_META = [
+    ("Temperature_C", "Temperature (°C)"),
+    ("Humidity_Percent", "Humidity (%)"),
+    ("PM25_ug_m3", "PM2.5 (µg/m³)"),
+    ("Noise_Level_dB", "Noise (dB)"),
+    ("Water_pH", "Water pH"),
+    ("Waste_Collected_kg", "Waste (kg)"),
+]
+
 TOP_TABS = [
     ("tab-overview", "Overview"),
     ("tab-dashboard", "Dashboard"),
@@ -106,6 +157,98 @@ def filter_environmental_data(data, sites=None, categories=None, start_date=None
     return result
 
 
+def compute_descriptive_stats(df):
+    rows = []
+    for col, label in NUMERIC_META:
+        s = df[col].dropna()
+        if s.empty:
+            rows.append({
+                "Variable": label,
+                "Mean": "—",
+                "Median": "—",
+                "Minimum": "—",
+                "Maximum": "—",
+                "Std. dev.": "—",
+            })
+        else:
+            rows.append({
+                "Variable": label,
+                "Mean": f"{s.mean():.2f}",
+                "Median": f"{s.median():.2f}",
+                "Minimum": f"{s.min():.2f}",
+                "Maximum": f"{s.max():.2f}",
+                "Std. dev.": f"{s.std(ddof=1):.2f}" if len(s) > 1 else "0.00",
+            })
+    return pd.DataFrame(rows)
+
+
+def compute_frequency_table(df, col, label):
+    total = len(df)
+    if total == 0:
+        return pd.DataFrame(columns=[label, "Records", "Percentage"])
+    vc = df[col].value_counts()
+    freq = pd.DataFrame({
+        label: vc.index.tolist(),
+        "Records": vc.values.tolist(),
+        "Percentage": [f"{(v / total) * 100:.1f}%" for v in vc.values],
+    })
+    return freq
+
+
+def generate_automated_insights(df, pm_th, noise_th):
+    if df.empty:
+        return [
+            "No records available in the current filter selection to generate findings.",
+        ]
+    insights = []
+    # Finding 1: Air-quality category distribution
+    cat_counts = df["Air_Quality_Category"].value_counts()
+    if not cat_counts.empty:
+        top_cat = cat_counts.index[0]
+        top_n = int(cat_counts.iloc[0])
+        top_pct = (top_n / len(df)) * 100
+        breakdown = ", ".join(
+            f"{k}: {int(v)} ({(v / len(df)) * 100:.0f}%)" for k, v in cat_counts.items()
+        )
+        insights.append(
+            f"Finding 1 — Air-Quality Category: {breakdown}. '{top_cat}' is the largest category ({top_n} records, {top_pct:.0f}%)."
+        )
+
+    # Finding 2: PM2.5 by site
+    site_pm = df.groupby("Monitoring_Site")["PM25_ug_m3"].mean().dropna().sort_values(ascending=False)
+    if len(site_pm) >= 2:
+        insights.append(
+            f"Finding 2 — PM2.5 by Site: {site_pm.index[0]} recorded the highest site average PM2.5 ({site_pm.iloc[0]:.2f} µg/m³), "
+            f"while {site_pm.index[-1]} had the lowest ({site_pm.iloc[-1]:.2f} µg/m³)."
+        )
+    elif len(site_pm) == 1:
+        insights.append(
+            f"Finding 2 — PM2.5 by Site: {site_pm.index[0]} average PM2.5 is {site_pm.iloc[0]:.2f} µg/m³."
+        )
+
+    # Finding 3: Noise and waste
+    site_noise = df.groupby("Monitoring_Site")["Noise_Level_dB"].mean().dropna().sort_values(ascending=False)
+    tot_waste = df["Waste_Collected_kg"].sum()
+    if len(site_noise) >= 2:
+        insights.append(
+            f"Finding 3 — Noise & Waste: {site_noise.index[0]} had the highest average noise ({site_noise.iloc[0]:.2f} dB), "
+            f"while {site_noise.index[-1]} had the lowest ({site_noise.iloc[-1]:.2f} dB). Total waste collected is {tot_waste:,.2f} kg."
+        )
+    elif len(site_noise) == 1:
+        insights.append(
+            f"Finding 3 — Noise & Waste: {site_noise.index[0]} average noise is {site_noise.iloc[0]:.2f} dB, with total waste collected of {tot_waste:,.2f} kg."
+        )
+
+    # Recommendation
+    focus_site_pm = site_pm.index[0] if not site_pm.empty else "high-PM2.5 sites"
+    focus_site_noise = site_noise.index[0] if not site_noise.empty else "high-noise sites"
+    insights.append(
+        f"Recommendation: Review {focus_site_pm} PM2.5 readings (threshold: {pm_th:g} µg/m³) and {focus_site_noise} noise readings "
+        f"(threshold: {noise_th:g} dB) in detail, prioritize follow-up measurements at these locations, and continue tracking air-quality distributions over time."
+    )
+    return insights
+
+
 def style_chart(fig, height=350):
     fig.update_layout(
         template="plotly_white",
@@ -121,10 +264,10 @@ def style_chart(fig, height=350):
     return fig
 
 
-def empty_figure(message="No records match the active filter selection"):
+def empty_figure(message="No records match the active filter selection", height=320):
     fig = go.Figure()
     fig.add_annotation(text=message, showarrow=False, font=dict(color=MUTED, size=14))
-    return style_chart(fig)
+    return style_chart(fig, height=height)
 
 
 def horizontal_kpi(title, value_id, subtitle_id, accent_color):
@@ -160,6 +303,7 @@ def explore_card(card_id, icon_text, title, description, accent_color):
             html.Div(description, className="explore-desc"),
         ],
     )
+
 
 
 app = Dash(__name__, title="Environmental Monitoring Dashboard")
@@ -505,6 +649,31 @@ app.index_string = """
         background: #ECFDF5;
         border-left-color: #009E73;
       }
+      .insight-item {
+        padding: 10px 14px;
+        border-radius: 8px;
+        margin: 8px 0;
+        font-size: 13.5px;
+        background: #F8FAFC;
+        border-left: 4px solid #0072B2;
+        color: #1E293B;
+        line-height: 1.5;
+      }
+      .audit-badge-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 10px;
+      }
+      .audit-pill {
+        background: #EFF6FF;
+        color: #071E3D;
+        border: 1px solid #BFDBFE;
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
       .btn-action {
         background: #0072B2;
         color: #FFFFFF;
@@ -555,6 +724,8 @@ app.index_string = """
 app.layout = html.Div([
     dcc.Store(id="active-tab-store", data="tab-overview"),
     dcc.Store(id="clicked-site-store", data=None),
+    dcc.Store(id="pm25-threshold-store", data=DEFAULT_PM25_TARGET),
+    dcc.Store(id="noise-threshold-store", data=DEFAULT_NOISE_TARGET),
 
     # Top Header Bar with Navigation Tabs
     html.Header(className="topbar", children=[
@@ -579,7 +750,7 @@ app.layout = html.Div([
             ),
             html.Div([
                 html.Div("Environmental Monitoring", className="brand-kicker"),
-                html.Div("Data", className="brand-main"),
+                html.Div("Debre Berhan University • Group 4 Data Science", className="brand-main"),
             ]),
         ]),
         html.Nav(className="top-nav", children=[
@@ -602,7 +773,7 @@ app.layout = html.Div([
                 html.Div("WELCOME", className="welcome-eyebrow"),
                 html.H1("Environmental Monitoring Overview", className="welcome-title"),
                 html.P(
-                    "A quick summary of monitoring records, site coverage, PM2.5, noise, and observation period. Use the menu above or cards below to move between pages.",
+                    "Interactive summary of environmental monitoring records, site coverage, PM2.5, noise, and observation period. Use the menu above or cards below to move between pages.",
                     className="welcome-sub",
                 ),
             ]),
@@ -624,31 +795,38 @@ app.layout = html.Div([
                 ),
                 explore_card(
                     "card-go-findings", "✦", "Findings",
-                    "Screening alerts, threshold controls and key summary insights.",
+                    "Descriptive statistics, frequency tables, screening alerts and recommendations.",
                     OKABE_ITO[4]
                 ),
                 explore_card(
                     "card-go-dataset", "☰", "Dataset",
-                    "Filterable records table, CSV download and PDF report export.",
+                    "Filterable records table, CSV download and full PDF report export.",
                     OKABE_ITO[1]
                 ),
                 explore_card(
-                    "card-go-about", "ⓘ", "About",
-                    "Okabe–Ito colorblind-safe design, data rules and methodology.",
+                    "card-go-about", "ⓘ", "About & Quality Audit",
+                    "Data quality verification, Okabe–Ito colorblind-safe design and methodology.",
                     OKABE_ITO[3]
                 ),
             ]),
 
             html.Div(id="about-panel", className="panel-card", style={"display": "none"}, children=[
-                html.H3("About & Accessibility Design", style={"marginTop": 0, "color": NAVY}),
+                html.H3("About, Data Quality Audit & Accessibility Design", style={"marginTop": 0, "color": NAVY}),
                 html.P(
                     "Charts use the Okabe–Ito color-vision-accessible palette paired with direct labels, distinct markers, and legends so categories remain distinguishable without relying on color alone.",
                     style={"fontSize": "13.5px", "color": "#475569", "marginBottom": "8px"},
                 ),
                 html.P(
-                    "Tip: On the Dashboard tab, click any site bar in 'Records by site' or 'Average PM2.5 by site' to cross-filter the workspace to that site.",
-                    style={"fontSize": "13.5px", "color": "#475569", "margin": 0},
+                    "Tip: On the Dashboard tab, click any bar in 'Records by monitoring site' or any bubble in 'Sites: PM2.5 vs noise level' to cross-filter the workspace to that site.",
+                    style={"fontSize": "13.5px", "color": "#475569", "marginBottom": "10px"},
                 ),
+                html.Div(className="audit-badge-row", children=[
+                    html.Span(f"Raw rows: {DATA_QUALITY_AUDIT['raw_rows']:,}", className="audit-pill"),
+                    html.Span(f"Retained rows: {DATA_QUALITY_AUDIT['retained_rows']:,}", className="audit-pill"),
+                    html.Span(f"Missing values: {DATA_QUALITY_AUDIT['missing_values']:,}", className="audit-pill"),
+                    html.Span(f"Duplicate rows: {DATA_QUALITY_AUDIT['duplicate_rows']:,}", className="audit-pill"),
+                    html.Span(f"Invalid dates: {DATA_QUALITY_AUDIT['invalid_dates']:,}", className="audit-pill"),
+                ]),
             ]),
         ]),
 
@@ -762,7 +940,7 @@ app.layout = html.Div([
             html.Div(className="panel-card", children=[
                 html.H2("Screening Alerts & Thresholds", style={"marginTop": 0, "color": NAVY}),
                 html.P(
-                    "Configurable screening indicators for review only—not official regulatory limits.",
+                    "Configurable screening indicators for review only—not official regulatory limits. PM2.5 threshold stays synced with the Dashboard slider.",
                     style={"fontSize": "13px", "color": MUTED},
                 ),
                 html.Div(className="toolbar-row", style={"marginBottom": "14px"}, children=[
@@ -779,6 +957,51 @@ app.layout = html.Div([
                 ]),
                 html.Div(id="findings-alerts-container"),
             ]),
+
+            html.Div(className="panel-card", children=[
+                html.H2("Key Findings & Recommendations", style={"marginTop": 0, "color": NAVY}),
+                html.Div(id="findings-summary-container"),
+            ]),
+
+            html.Div(className="panel-card", children=[
+                html.H2("Descriptive Statistics (Active Filter Scope)", style={"marginTop": 0, "color": NAVY}),
+                dash_table.DataTable(
+                    id="descriptive-stats-table",
+                    columns=[{"name": c, "id": c} for c in ["Variable", "Mean", "Median", "Minimum", "Maximum", "Std. dev."]],
+                    data=[],
+                    style_table={"overflowX": "auto"},
+                    style_header={"backgroundColor": NAVY, "color": WHITE, "fontWeight": "700", "border": "none"},
+                    style_cell={"padding": "10px", "textAlign": "left", "fontSize": "12.5px", "border": f"1px solid {BORDER}"},
+                    style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": PALE_BLUE}],
+                ),
+            ]),
+
+            html.Div(className="secondary-grid", children=[
+                html.Div(className="panel-card", style={"marginBottom": 0}, children=[
+                    html.H3("Monitoring Site Frequency", style={"marginTop": 0, "color": NAVY}),
+                    dash_table.DataTable(
+                        id="site-frequency-table",
+                        columns=[{"name": c, "id": c} for c in ["Monitoring site", "Records", "Percentage"]],
+                        data=[],
+                        style_table={"overflowX": "auto"},
+                        style_header={"backgroundColor": NAVY, "color": WHITE, "fontWeight": "700", "border": "none"},
+                        style_cell={"padding": "10px", "textAlign": "left", "fontSize": "12.5px", "border": f"1px solid {BORDER}"},
+                        style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": PALE_BLUE}],
+                    ),
+                ]),
+                html.Div(className="panel-card", style={"marginBottom": 0}, children=[
+                    html.H3("Air-Quality Category Frequency", style={"marginTop": 0, "color": NAVY}),
+                    dash_table.DataTable(
+                        id="category-frequency-table",
+                        columns=[{"name": c, "id": c} for c in ["Air-quality category", "Records", "Percentage"]],
+                        data=[],
+                        style_table={"overflowX": "auto"},
+                        style_header={"backgroundColor": NAVY, "color": WHITE, "fontWeight": "700", "border": "none"},
+                        style_cell={"padding": "10px", "textAlign": "left", "fontSize": "12.5px", "border": f"1px solid {BORDER}"},
+                        style_data_conditional=[{"if": {"row_index": "odd"}, "backgroundColor": PALE_BLUE}],
+                    ),
+                ]),
+            ]),
         ]),
 
         # ==================== VIEW 4: DATASET ====================
@@ -788,7 +1011,7 @@ app.layout = html.Div([
                     html.H2("Filtered Environmental Records & Exports", style={"margin": 0, "color": NAVY}),
                     html.Div(className="toolbar-row", children=[
                         html.Button("Download filtered CSV", id="btn-export-csv", n_clicks=0, className="btn-action btn-green"),
-                        html.Button("Generate PDF report", id="btn-export-pdf", n_clicks=0, className="btn-action"),
+                        html.Button("Generate full PDF report", id="btn-export-pdf", n_clicks=0, className="btn-action"),
                         dcc.Download(id="download-csv"),
                         dcc.Download(id="download-pdf"),
                     ]),
@@ -813,7 +1036,6 @@ app.layout = html.Div([
         ]),
     ]),
 ])
-
 
 # --- TOP TAB & EXPLORE CARD NAVIGATION ---
 @app.callback(
@@ -871,6 +1093,32 @@ def render_views(active_tab, about_clicks):
     return (*view_styles, *nav_classes)
 
 
+# --- SYNCHRONIZE PM2.5 TARGET SLIDER & FINDINGS INPUT ---
+@app.callback(
+    Output("pm25-threshold-store", "data"),
+    Output("pm25-target-slider", "value"),
+    Output("pm25-threshold-input", "value"),
+    Input("pm25-target-slider", "value"),
+    Input("pm25-threshold-input", "value"),
+    Input("reset-filters-btn", "n_clicks"),
+    State("pm25-threshold-store", "data"),
+    prevent_initial_call=True,
+)
+def sync_pm25_threshold(slider_val, input_val, reset_clicks, current_val):
+    trig = ctx.triggered_id
+    if trig == "reset-filters-btn":
+        val = DEFAULT_PM25_TARGET
+    elif trig == "pm25-target-slider" and slider_val is not None:
+        val = float(slider_val)
+    elif trig == "pm25-threshold-input" and input_val is not None:
+        val = float(input_val)
+    else:
+        return no_update, no_update, no_update
+
+    slider_pos = min(100, max(10, val))
+    return val, slider_pos, val
+
+
 # --- CHART CLICK CROSS-FILTERING BY SITE ---
 @app.callback(
     Output("clicked-site-store", "data"),
@@ -887,8 +1135,12 @@ def update_clicked_site(bar_click, scatter_click, clear_clicks, reset_clicks, cu
         return None
     click_obj = bar_click if trig == "records-by-site-chart" else scatter_click
     if click_obj and "points" in click_obj and click_obj["points"]:
-        clicked_val = click_obj["points"][0].get("y") if trig == "records-by-site-chart" else click_obj["points"][0].get("customdata", [None])[0]
-        if clicked_val == current_site:
+        clicked_val = (
+            click_obj["points"][0].get("y")
+            if trig == "records-by-site-chart"
+            else click_obj["points"][0].get("customdata", [None])[0]
+        )
+        if not clicked_val or clicked_val == current_site:
             return None
         return clicked_val
     return current_site
@@ -900,12 +1152,12 @@ def update_clicked_site(bar_click, scatter_click, clear_clicks, reset_clicks, cu
     Output("quality-filter", "value"),
     Output("date-filter", "start_date"),
     Output("date-filter", "end_date"),
-    Output("pm25-target-slider", "value"),
+    Output("noise-threshold-input", "value"),
     Input("reset-filters-btn", "n_clicks"),
     prevent_initial_call=True,
 )
 def reset_all_filters(_):
-    return site_options, category_options, min_date, max_date, DEFAULT_PM25_TARGET
+    return site_options, category_options, min_date, max_date, DEFAULT_NOISE_TARGET
 
 
 # --- MAIN DATA & VISUALIZATION UPDATE ---
@@ -939,20 +1191,24 @@ def reset_all_filters(_):
     Output("correlation-heatmap-chart", "figure"),
     Output("records-table", "data"),
     Output("findings-alerts-container", "children"),
+    Output("findings-summary-container", "children"),
+    Output("descriptive-stats-table", "data"),
+    Output("site-frequency-table", "data"),
+    Output("category-frequency-table", "data"),
     Input("site-filter", "value"),
     Input("quality-filter", "value"),
     Input("date-filter", "start_date"),
     Input("date-filter", "end_date"),
-    Input("pm25-target-slider", "value"),
+    Input("pm25-threshold-store", "data"),
     Input("clicked-site-store", "data"),
-    Input("pm25-threshold-input", "value"),
     Input("noise-threshold-input", "value"),
 )
-def update_all(sites, categories, start_date, end_date, pm_target, clicked_site, pm_alert_th, noise_alert_th):
+def update_all(sites, categories, start_date, end_date, pm_target, clicked_site, noise_alert_th):
     base_df = filter_environmental_data(df_clean, sites, categories, start_date, end_date)
     work_df = base_df[base_df["Monitoring_Site"] == clicked_site] if clicked_site else base_df
 
     pm_target_val = float(pm_target if pm_target is not None else DEFAULT_PM25_TARGET)
+    noise_target_val = float(noise_alert_th if noise_alert_th is not None else DEFAULT_NOISE_TARGET)
     slider_lbl = f"Parameter: PM2.5 target ({pm_target_val:g} µg/m³)"
 
     d_start_str = pd.to_datetime(start_date).strftime("%b %Y") if start_date else min_date.strftime("%b %Y")
@@ -965,6 +1221,7 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
 
     if work_df.empty:
         emp = empty_figure()
+        empty_insights = [html.Div("No records match the active filter selection.", className="insight-item")]
         return (
             "0", "Total records",
             "0", "Monitoring sites",
@@ -978,6 +1235,8 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
             emp, emp, emp, emp, emp, emp, emp,
             [],
             [html.Div("No records available for alert screening.", className="alert-box")],
+            empty_insights,
+            [], [], [],
         )
 
     n_rec = len(work_df)
@@ -1121,20 +1380,18 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
 
     # Alerts for Findings tab
     alerts = []
-    if pm_alert_th is not None:
-        hit_pm = work_df[work_df["PM25_ug_m3"] > float(pm_alert_th)]
-        if not hit_pm.empty:
-            alerts.append(html.Div(
-                f"PM2.5 flag: {len(hit_pm)} record(s) exceed {float(pm_alert_th):g} µg/m³ (peak: {hit_pm['PM25_ug_m3'].max():.1f} µg/m³).",
-                className="alert-box",
-            ))
-    if noise_alert_th is not None:
-        hit_n = work_df[work_df["Noise_Level_dB"] > float(noise_alert_th)]
-        if not hit_n.empty:
-            alerts.append(html.Div(
-                f"Noise flag: {len(hit_n)} record(s) exceed {float(noise_alert_th):g} dB (peak: {hit_n['Noise_Level_dB'].max():.1f} dB).",
-                className="alert-box",
-            ))
+    hit_pm = work_df[work_df["PM25_ug_m3"] > pm_target_val]
+    if not hit_pm.empty:
+        alerts.append(html.Div(
+            f"PM2.5 flag: {len(hit_pm)} record(s) exceed {pm_target_val:g} µg/m³ (peak: {hit_pm['PM25_ug_m3'].max():.1f} µg/m³).",
+            className="alert-box",
+        ))
+    hit_n = work_df[work_df["Noise_Level_dB"] > noise_target_val]
+    if not hit_n.empty:
+        alerts.append(html.Div(
+            f"Noise flag: {len(hit_n)} record(s) exceed {noise_target_val:g} dB (peak: {hit_n['Noise_Level_dB'].max():.1f} dB).",
+            className="alert-box",
+        ))
     ph_flag = work_df[(work_df["Water_pH"] < PH_LOW) | (work_df["Water_pH"] > PH_HIGH)]
     if not ph_flag.empty:
         alerts.append(html.Div(
@@ -1146,6 +1403,15 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
             "All records in the current view are within configured screening thresholds.",
             className="alert-box alert-ok",
         ))
+
+    # Automated Insights, Descriptive Stats & Frequency Tables
+    insights_ui = [
+        html.Div(txt, className="insight-item")
+        for txt in generate_automated_insights(work_df, pm_target_val, noise_target_val)
+    ]
+    desc_df = compute_descriptive_stats(work_df)
+    site_freq_df = compute_frequency_table(work_df, "Monitoring_Site", "Monitoring site")
+    cat_freq_df = compute_frequency_table(work_df, "Air_Quality_Category", "Air-quality category")
 
     return (
         f"{n_rec:,}", "Total records",
@@ -1160,10 +1426,14 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
         f"{avg_pm:.2f}",
         f"{avg_noise:.2f}",
         f"{avg_temp:.2f}",
-        f"{tot_waste:,.1f}",
+        f"{tot_waste:,.2f}",
         fig_scatter, fig_hbar, fig_trend, fig_cat, fig_ph, fig_hum, fig_corr,
         tbl_df.to_dict("records"),
         alerts,
+        insights_ui,
+        desc_df.to_dict("records"),
+        site_freq_df.to_dict("records"),
+        cat_freq_df.to_dict("records"),
     )
 
 
@@ -1185,7 +1455,7 @@ def export_csv(_, sites, categories, start_date, end_date, clicked_site):
     return dcc.send_data_frame(df_out.to_csv, "Filtered_Environmental_Data.csv", index=False)
 
 
-# --- PDF REPORT EXPORT ---
+# --- FULL ANALYTICAL PDF REPORT EXPORT (ALIGNED WITH GROUP 4 REPORT) ---
 @app.callback(
     Output("download-pdf", "data"),
     Input("btn-export-pdf", "n_clicks"),
@@ -1194,50 +1464,95 @@ def export_csv(_, sites, categories, start_date, end_date, clicked_site):
     State("date-filter", "start_date"),
     State("date-filter", "end_date"),
     State("clicked-site-store", "data"),
+    State("pm25-threshold-store", "data"),
+    State("noise-threshold-input", "value"),
     prevent_initial_call=True,
 )
-def export_pdf(_, sites, categories, start_date, end_date, clicked_site):
+def export_pdf(_, sites, categories, start_date, end_date, clicked_site, pm_target, noise_th):
     df_out = filter_environmental_data(df_clean, sites, categories, start_date, end_date)
     if clicked_site:
         df_out = df_out[df_out["Monitoring_Site"] == clicked_site]
     if df_out.empty:
         return no_update
 
-    buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), rightMargin=32, leftMargin=32, topMargin=32, bottomMargin=32)
-    styles = getSampleStyleSheet()
-    story = [
-        Paragraph("Environmental Monitoring Performance Report", styles["Title"]),
-        Spacer(1, 10),
-        Paragraph(f"Records: {len(df_out):,} | Sites: {df_out['Monitoring_Site'].nunique()}", styles["Normal"]),
-        Spacer(1, 14),
-    ]
-    rows = [["Metric", "Value"]]
-    for col, label, mode in [
-        ("PM25_ug_m3", "Average PM2.5 (µg/m³)", "mean"),
-        ("Noise_Level_dB", "Average Noise (dB)", "mean"),
-        ("Temperature_C", "Average Temperature (°C)", "mean"),
-        ("Humidity_Percent", "Average Humidity (%)", "mean"),
-        ("Water_pH", "Average Water pH", "mean"),
-        ("Waste_Collected_kg", "Total Waste (kg)", "sum"),
-    ]:
-        val = df_out[col].mean() if mode == "mean" else df_out[col].sum()
-        rows.append([label, f"{val:,.2f}"])
+    pm_val = float(pm_target if pm_target is not None else DEFAULT_PM25_TARGET)
+    noise_val = float(noise_th if noise_th is not None else DEFAULT_NOISE_TARGET)
 
-    t = Table(rows, colWidths=[260, 160])
-    t.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(NAVY)),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor(BORDER)),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor(PALE_BLUE)]),
-        ("PADDING", (0, 0), (-1, -1), 7),
-    ]))
-    story.append(t)
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), rightMargin=28, leftMargin=28, topMargin=28, bottomMargin=28)
+    styles = getSampleStyleSheet()
+
+    def styled_table(data_rows, col_widths):
+        t = Table(data_rows, colWidths=col_widths)
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(NAVY)),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor(BORDER)),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor(PALE_BLUE)]),
+            ("PADDING", (0, 0), (-1, -1), 6),
+            ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+        ]))
+        return t
+
+    d_min = df_out["Date"].min().strftime("%d %b %Y")
+    d_max = df_out["Date"].max().strftime("%d %b %Y")
+    scope_note = f"Site focus: {clicked_site}" if clicked_site else "All selected sites"
+
+    story = [
+        Paragraph("Debre Berhan University • Department of Data Science (DaSc-3031)", styles["Normal"]),
+        Paragraph("Environmental Monitoring Performance Report — Group 4", styles["Title"]),
+        Spacer(1, 6),
+        Paragraph(
+            f"<b>Scope:</b> {len(df_out):,} records across {df_out['Monitoring_Site'].nunique()} monitoring sites "
+            f"({d_min} to {d_max}) | {scope_note}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"<b>Data Quality Check:</b> Raw rows: {DATA_QUALITY_AUDIT['raw_rows']:,} | "
+            f"Missing values: {DATA_QUALITY_AUDIT['missing_values']:,} | "
+            f"Duplicate rows: {DATA_QUALITY_AUDIT['duplicate_rows']:,} | "
+            f"Invalid dates: {DATA_QUALITY_AUDIT['invalid_dates']:,}",
+            styles["Normal"],
+        ),
+        Spacer(1, 12),
+        Paragraph("1. Key Performance Indicators (KPIs)", styles["Heading2"]),
+    ]
+
+    kpi_rows = [
+        ["KPI", "Result", "Purpose"],
+        ["Average PM2.5", f"{df_out['PM25_ug_m3'].mean():.2f} µg/m³", "Summarizes average fine-particle measurement."],
+        ["Average Temperature", f"{df_out['Temperature_C'].mean():.2f} °C", "Shows average recorded temperature."],
+        ["Average Noise", f"{df_out['Noise_Level_dB'].mean():.2f} dB", "Summarizes average recorded acoustic level."],
+        ["Average Water pH", f"{df_out['Water_pH'].mean():.2f}", "Summarizes average water acidity/alkalinity."],
+        ["Total Waste Collected", f"{df_out['Waste_Collected_kg'].sum():,.2f} kg", "Shows total waste across active records."],
+    ]
+    story.append(styled_table(kpi_rows, [160, 140, 420]))
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("2. Descriptive Statistics", styles["Heading2"]))
+    desc_df = compute_descriptive_stats(df_out)
+    desc_rows = [desc_df.columns.tolist()] + desc_df.values.tolist()
+    story.append(styled_table(desc_rows, [150, 110, 110, 110, 110, 130]))
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("3. Monitoring Site & Air-Quality Category Frequencies", styles["Heading2"]))
+    site_freq = compute_frequency_table(df_out, "Monitoring_Site", "Monitoring site")
+    cat_freq = compute_frequency_table(df_out, "Air_Quality_Category", "Air-quality category")
+    story.append(styled_table([site_freq.columns.tolist()] + site_freq.values.tolist(), [240, 140, 140]))
+    story.append(Spacer(1, 8))
+    story.append(styled_table([cat_freq.columns.tolist()] + cat_freq.values.tolist(), [240, 140, 140]))
+    story.append(Spacer(1, 12))
+
+    story.append(Paragraph("4. Key Findings & Recommendations", styles["Heading2"]))
+    for line in generate_automated_insights(df_out, pm_val, noise_val):
+        story.append(Paragraph(f"• {line}", styles["Normal"]))
+        story.append(Spacer(1, 4))
+
     doc.build(story)
     buf.seek(0)
     return dcc.send_bytes(buf.getvalue(), "Environmental_Monitoring_Report.pdf")
 
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8050))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="127.0.0.1", port=port, debug=False, jupyter_mode="external")
