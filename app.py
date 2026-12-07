@@ -750,7 +750,7 @@ app.layout = html.Div([
             ),
             html.Div([
                 html.Div("Environmental Monitoring", className="brand-kicker"),
-                html.Div("Debre Berhan University • Group 4 Data Science", className="brand-main"),
+                html.Div("Debre Berhan University ", className="brand-main"),
             ]),
         ]),
         html.Nav(className="top-nav", children=[
@@ -1500,8 +1500,8 @@ def export_pdf(_, sites, categories, start_date, end_date, clicked_site, pm_targ
     scope_note = f"Site focus: {clicked_site}" if clicked_site else "All selected sites"
 
     story = [
-        Paragraph("Debre Berhan University • Department of Data Science (DaSc-3031)", styles["Normal"]),
-        Paragraph("Environmental Monitoring Performance Report — Group 4", styles["Title"]),
+        Paragraph("Debre Berhan University ", styles["Normal"]),
+        Paragraph("Environmental Monitoring Performance Report ", styles["Title"]),
         Spacer(1, 6),
         Paragraph(
             f"<b>Scope:</b> {len(df_out):,} records across {df_out['Monitoring_Site'].nunique()} monitoring sites "
