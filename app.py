@@ -239,13 +239,6 @@ def generate_automated_insights(df, pm_th, noise_th):
             f"Finding 3 — Noise & Waste: {site_noise.index[0]} average noise is {site_noise.iloc[0]:.2f} dB, with total waste collected of {tot_waste:,.2f} kg."
         )
 
-    # Recommendation
-    focus_site_pm = site_pm.index[0] if not site_pm.empty else "high-PM2.5 sites"
-    focus_site_noise = site_noise.index[0] if not site_noise.empty else "high-noise sites"
-    insights.append(
-        f"Recommendation: Review {focus_site_pm} PM2.5 readings (threshold: {pm_th:g} µg/m³) and {focus_site_noise} noise readings "
-        f"(threshold: {noise_th:g} dB) in detail, prioritize follow-up measurements at these locations, and continue tracking air-quality distributions over time."
-    )
     return insights
 
 
@@ -945,7 +938,7 @@ app.layout = html.Div([
             ]),
 
             html.Div(className="panel-card", children=[
-                html.H2("Key Findings & Recommendations", style={"marginTop": 0, "color": NAVY}),
+                html.H2("Key Findings", style={"marginTop": 0, "color": NAVY}),
                 html.Div(id="findings-summary-container"),
             ]),
 
@@ -1255,10 +1248,6 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
                 "<extra></extra>"
             ),
         ))
-    fig_scatter.add_vline(
-        x=pm_target_val, line_dash="dash", line_color="#64748B",
-        annotation_text=f"target {pm_target_val:g} µg/m³", annotation_position="top right"
-    )
     fig_scatter.update_layout(
         title="Sites: PM2.5 vs noise level (click point to filter)",
         xaxis_title="Average PM2.5 (µg/m³)",
@@ -1286,7 +1275,7 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
     )
     style_chart(fig_hbar, height=340)
 
-    # 3. Wide Trend Line: Daily PM2.5 vs Target Line
+    # 3. Wide Trend Line: Daily PM2.5
     daily_pm = work_df.groupby("Date", as_index=False)["PM25_ug_m3"].mean().sort_values("Date")
     fig_trend = go.Figure()
     fig_trend.add_trace(go.Scatter(
@@ -1297,15 +1286,8 @@ def update_all(sites, categories, start_date, end_date, pm_target, clicked_site,
         line=dict(color=OKABE_ITO[0], width=2.8),
         marker=dict(size=6, color=OKABE_ITO[0]),
     ))
-    fig_trend.add_hline(
-        y=pm_target_val,
-        line_dash="dash",
-        line_color=OKABE_ITO[5],
-        annotation_text=f"Target: {pm_target_val:g} µg/m³",
-        annotation_position="top left",
-    )
     fig_trend.update_layout(
-        title="PM2.5 trend over time vs target threshold",
+        title="PM2.5 trend over time",
         xaxis_title="Date",
         yaxis_title="PM2.5 (µg/m³)",
     )
@@ -1510,7 +1492,7 @@ def export_pdf(_, sites, categories, start_date, end_date, clicked_site, pm_targ
     story.append(styled_table([cat_freq.columns.tolist()] + cat_freq.values.tolist(), [240, 140, 140]))
     story.append(Spacer(1, 12))
 
-    story.append(Paragraph("4. Key Findings & Recommendations", styles["Heading2"]))
+    story.append(Paragraph("4. Key Findings", styles["Heading2"]))
     for line in generate_automated_insights(df_out, pm_val, noise_val):
         story.append(Paragraph(f"• {line}", styles["Normal"]))
         story.append(Spacer(1, 4))
